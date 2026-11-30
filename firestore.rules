@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signedIn() { return request.auth != null; }
+  function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+  function admin() { return signedIn() && me().role == 'admin'; }
+  function officer(org) { return signedIn() && me().role == 'officer' && me().organizationId == org; }
+  function manager(org) { return admin() || officer(org); }
+  function text(v) { return v is string && v.size() <= 2000; }
+  function nonempty(v) { return text(v) && v.size() > 0; }
+  function eventAfter(id) { return getAfter(/databases/$(database)/documents/events/$(id)).data; }
+  function bookingAfter(id) { return getAfter(/databases/$(database)/documents/reservations/$(id)).data; }
+  function scheduleAfter(room) { return getAfter(/databases/$(database)/documents/roomSchedules/$(room)).data; }
+
+  match /users/{uid} {
+   function valid(d) {
+    return d.keys().hasOnly(['fullName','email','role','organizationId','createdAt'])
+     && nonempty(d.fullName) && nonempty(d.email) && d.createdAt is timestamp
+     && d.role in ['student','officer','admin']
+     && (d.organizationId == null || (d.role == 'officer' && d.organizationId is string
+      && getAfter(/databases/$(database)/documents/organizations/$(d.organizationId)).data.used == true));
+   }
+   function joining() {
+    let d = request.resource.data;
+    return resource.data.role == 'officer' && resource.data.organizationId == null
+     && d.diff(resource.data).affectedKeys().hasOnly(['organizationId']) && d.organizationId is string
+     && !exists(/databases/$(database)/documents/organizations/$(d.organizationId))
+     && getAfter(/databases/$(database)/documents/organizations/$(d.organizationId)).data.createdBy == uid;
+   }
+   allow read: if signedIn() && (request.auth.uid == uid || admin());
+   allow create: if signedIn() && request.auth.uid == uid && valid(request.resource.data)
+    && request.resource.data.email == request.auth.token.email && request.resource.data.role == 'student'
+    && request.resource.data.organizationId == null && request.resource.data.createdAt == request.time;
+   allow update: if signedIn() && ((admin() && valid(request.resource.data)
+     && request.resource.data.email == resource.data.email && request.resource.data.createdAt == resource.data.createdAt)
+    || (request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName','email'])
+      && nonempty(request.resource.data.fullName) && request.resource.data.email == request.auth.token.email)
+    || (request.auth.uid == uid && joining()));
+  }
+  match /organizations/{org} {
+   function valid(d) {
+    return d.keys().hasOnly(['name','acronym','category','description','adviserName','presidentName','status','used','createdBy','createdAt'])
+     && nonempty(d.name) && text(d.acronym) && text(d.category) && text(d.description)
+     && text(d.adviserName) && text(d.presidentName) && d.status in ['active','inactive']
+     && d.createdBy is string && d.createdAt is timestamp && d.used is bool;
+   }
+   allow read: if signedIn();
+   allow create: if signedIn() && valid(request.resource.data) && request.resource.data.createdBy == request.auth.uid
+    && request.resource.data.createdAt == request.time && request.resource.data.used == (me().role == 'officer') && (admin() || (me().role == 'officer' && me().organizationId == null
+     && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationId == org));
+   allow update: if manager(org) && valid(request.resource.data)
+    && request.resource.data.createdBy == resource.data.createdBy && request.resource.data.createdAt == resource.data.createdAt
+    && (!resource.data.used || request.resource.data.used);
+   allow delete: if admin() && resource.data.used == false;
+  }
+  match /rooms/{room} {
+   function valid(d) {
+    return d.keys().hasOnly(['name','building','capacity','roomType','equipment','status','used','createdAt'])
+     && nonempty(d.name) && nonempty(d.building) && d.capacity is int && d.capacity > 0
+     && text(d.roomType) && d.equipment is list && d.equipment.size() <= 30
+     && d.status in ['available','unavailable'] && d.createdAt is timestamp && d.used is bool;
+   }
+   allow read: if signedIn();
+   allow create: if admin() && valid(request.resource.data) && request.resource.data.createdAt == request.time && request.resource.data.used == false;
+   allow update: if (admin() && valid(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt && (!resource.data.used || request.resource.data.used))
+    || (signedIn() && me().role == 'officer' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used']) && request.resource.data.used == true);
+   allow delete: if admin() && resource.data.used == false;
+  }
+  match /events/{eventId} {
+   function valid(d) {
+    return d.keys().hasOnly(['title','description','organizationId','roomId','startsAt','endsAt','expectedParticipants','status','everPublished','createdBy','reviewedBy','reviewNote','createdAt','updatedAt'])
+     && nonempty(d.title) && nonempty(d.description) && text(d.reviewNote)
+     && d.startsAt is timestamp && d.endsAt is timestamp && d.endsAt > d.startsAt
+     && d.expectedParticipants is int && d.expectedParticipants > 0
+     && (d.status in ['cancelled','completed','rejected'] || d.expectedParticipants <= get(/databases/$(database)/documents/rooms/$(d.roomId)).data.capacity)
+     && d.createdAt is timestamp && d.updatedAt == request.time && d.everPublished is bool;
+   }
+   function matching(d) {
+    let r = bookingAfter(eventId);
+    return r.eventId == eventId && r.roomId == d.roomId && r.organizationId == d.organizationId && r.startsAt == d.startsAt && r.endsAt == d.endsAt;
+   }
+   function transition(d) {
+    let old = resource.data;
+    let onlyStatus = d.diff(old).affectedKeys().hasOnly(['status','updatedAt','reviewedBy','reviewNote','everPublished']);
+    return (d.status == 'draft' && old.status in ['draft','pending','approved','rejected'] && d.startsAt > request.time
+      && matching(d) && bookingAfter(eventId).status == 'pending' && d.reviewedBy == null && d.reviewNote == '')
+     || (onlyStatus && d.status == 'pending' && old.status in ['draft','rejected'] && d.startsAt > request.time && matching(d) && bookingAfter(eventId).status == 'pending'
+       && get(/databases/$(database)/documents/organizations/$(d.organizationId)).data.status == 'active')
+     || (onlyStatus && admin() && old.status == 'pending' && d.status == 'approved' && d.startsAt > request.time && matching(d)
+      && bookingAfter(eventId).status == 'approved' && d.reviewedBy == request.auth.uid
+      && get(/databases/$(database)/documents/organizations/$(d.organizationId)).data.status == 'active')
+     || (onlyStatus && admin() && old.status == 'pending' && d.status == 'rejected' && bookingAfter(eventId).status == 'rejected' && d.reviewedBy == request.auth.uid)
+     || (onlyStatus && d.status == 'cancelled' && old.status in ['draft','pending','approved','rejected'] && bookingAfter(eventId).status == 'cancelled')
+     || (onlyStatus && d.status == 'completed' && old.status == 'approved' && d.endsAt <= request.time);
+   }
+   allow read: if signedIn() && (admin() || officer(resource.data.organizationId) || resource.data.status == 'approved'
+    || exists(/databases/$(database)/documents/registrations/$(eventId + '_' + request.auth.uid)));
+   allow create: if signedIn() && manager(request.resource.data.organizationId) && valid(request.resource.data)
+    && request.resource.data.status == 'draft' && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+    && request.resource.data.startsAt > request.time && request.resource.data.reviewedBy == null && request.resource.data.reviewNote == '' && request.resource.data.everPublished == false
+    && get(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId)).data.status == 'active'
+    && get(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.status == 'available' && matching(request.resource.data)
+    && getAfter(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.used == true
+    && getAfter(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId)).data.used == true;
+   allow update: if manager(resource.data.organizationId) && valid(request.resource.data)
+    && request.resource.data.organizationId == resource.data.organizationId && request.resource.data.createdBy == resource.data.createdBy
+    && request.resource.data.createdAt == resource.data.createdAt
+    && request.resource.data.everPublished == (resource.data.everPublished || request.resource.data.status == 'approved')
+    && transition(request.resource.data)
+    && getAfter(/databases/$(database)/documents/rooms/$(request.resource.data.roomId)).data.used == true;
+   allow delete: if manager(resource.data.organizationId) && resource.data.status == 'draft' && !resource.data.everPublished
+    && !existsAfter(/databases/$(database)/documents/reservations/$(eventId));
+  }
+  match /reservations/{eventId} {
+   function valid(d) {
+    let e = eventAfter(eventId);
+    return d.keys().hasOnly(['eventId','organizationId','roomId','startsAt','endsAt','status','requestedBy','reviewedBy','reviewNote','createdAt'])
+     && d.eventId == eventId && d.organizationId == e.organizationId && d.roomId == e.roomId
+     && d.startsAt == e.startsAt && d.endsAt == e.endsAt && text(d.reviewNote) && d.createdAt is timestamp && d.requestedBy == e.createdBy;
+   }
+   function approve(d) {
+    let e = eventAfter(eventId);
+    let room = get(/databases/$(database)/documents/rooms/$(d.roomId)).data;
+    return admin() && d.status == 'approved' && resource.data.status == 'pending' && e.status == 'pending'
+     && d.startsAt > request.time && room.status == 'available' && e.expectedParticipants <= room.capacity
+     && d.reviewedBy == request.auth.uid && eventId in scheduleAfter(d.roomId).eventIds
+     && get(/databases/$(database)/documents/organizations/$(d.organizationId)).data.status == 'active';
+   }
+   function released() {
+    return resource.data.status != 'approved' || resource.data.endsAt <= request.time || !(eventId in scheduleAfter(resource.data.roomId).eventIds);
+   }
+   allow read: if signedIn() && (admin() || officer(resource.data.organizationId));
+   allow create: if manager(request.resource.data.organizationId) && valid(request.resource.data)
+    && eventAfter(eventId).status == 'draft' && request.resource.data.status == 'pending'
+    && request.resource.data.reviewedBy == null && request.resource.data.reviewNote == '' && request.resource.data.createdAt == request.time;
+   allow update: if manager(resource.data.organizationId) && valid(request.resource.data)
+    && request.resource.data.organizationId == resource.data.organizationId && request.resource.data.requestedBy == resource.data.requestedBy
+    && request.resource.data.createdAt == resource.data.createdAt && (approve(request.resource.data) || (released() && (
+     (request.resource.data.status == 'pending' && eventAfter(eventId).status in ['draft','pending'] && request.resource.data.reviewedBy == null)
+     || (request.resource.data.status == 'cancelled' && eventAfter(eventId).status == 'cancelled')
+     || (request.resource.data.status == 'rejected' && admin() && (eventAfter(eventId).status == 'rejected' || resource.data.status == 'pending')))));
+   allow delete: if manager(resource.data.organizationId) && resource.data.status != 'approved'
+    && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'draft' && !existsAfter(/databases/$(database)/documents/events/$(eventId));
+  }
+  // Each write inserts/removes exactly one entry; existing order stays unchanged.
+  match /roomSchedules/{room} {
+   function shape(d) {
+    return d.keys().hasOnly(['entries','eventIds','action','eventId','index']) && d.entries is list && d.eventIds is list
+     && d.entries.size() <= 8 && d.entries.size() == d.eventIds.size() && d.eventIds.toSet().size() == d.eventIds.size()
+     && d.index is int && d.index >= 0 && d.eventId is string;
+   }
+   function insert(d, old) {
+    let i = d.index;
+    let e = d.entries[i];
+    let r = bookingAfter(d.eventId);
+    return d.action == 'add' && d.entries.size() == old.entries.size() + 1
+     && e.keys().hasOnly(['eventId','startsAt','endsAt']) && e.eventId == d.eventId && d.eventIds[i] == d.eventId
+     && !(d.eventId in old.eventIds) && d.entries.removeAll([e]) == old.entries && d.eventIds.removeAll([d.eventId]) == old.eventIds
+     && r.roomId == room && r.status == 'approved' && e.startsAt == r.startsAt && e.endsAt == r.endsAt && e.endsAt > e.startsAt
+     && (i == 0 || d.entries[i - 1].endsAt <= e.startsAt)
+     && (i == d.entries.size() - 1 || e.endsAt <= d.entries[i + 1].startsAt);
+   }
+   function remove(d) {
+    let old = resource.data;
+    let e = old.entries[d.index];
+    return d.action == 'remove' && e.eventId == d.eventId && d.entries == old.entries.removeAll([e])
+     && d.eventIds == old.eventIds.removeAll([d.eventId]) && d.entries.size() == old.entries.size() - 1
+     && (e.endsAt <= request.time || bookingAfter(d.eventId).status != 'approved');
+   }
+   allow read: if signedIn() && me().role in ['admin','officer'];
+   allow create: if admin() && shape(request.resource.data) && insert(request.resource.data, {'entries': [], 'eventIds': []});
+   allow update: if signedIn() && me().role in ['admin','officer'] && shape(request.resource.data)
+    && ((admin() && request.resource.data.action == 'add' && insert(request.resource.data, resource.data))
+     || (request.resource.data.action == 'remove' && remove(request.resource.data)));
+  }
+  match /registrations/{registrationId} {
+   function valid(d) {
+    let e = get(/databases/$(database)/documents/events/$(d.eventId)).data;
+    return d.keys().hasOnly(['eventId','organizationId','studentId','studentName','status','registeredAt','cancelledAt'])
+     && registrationId == d.eventId + '_' + d.studentId && d.organizationId == e.organizationId && nonempty(d.studentName) && d.registeredAt is timestamp;
+   }
+   function open(d) {
+    let e = get(/databases/$(database)/documents/events/$(d.eventId)).data;
+    return signedIn() && me().role == 'student' && d.studentId == request.auth.uid && e.status == 'approved' && e.startsAt > request.time;
+   }
+   allow read: if signedIn() && (resource == null || admin() || resource.data.studentId == request.auth.uid || officer(resource.data.organizationId));
+   allow create: if valid(request.resource.data) && open(request.resource.data) && request.resource.data.status == 'registered'
+    && request.resource.data.registeredAt == request.time && request.resource.data.cancelledAt == null;
+   allow update: if valid(request.resource.data) && request.resource.data.eventId == resource.data.eventId && request.resource.data.studentId == resource.data.studentId
+    && request.resource.data.organizationId == resource.data.organizationId && (
+     (open(request.resource.data) && resource.data.status == 'cancelled' && request.resource.data.status == 'registered'
+      && request.resource.data.registeredAt == request.time && request.resource.data.cancelledAt == null)
+     || ((admin() || (signedIn() && resource.data.studentId == request.auth.uid)) && resource.data.status == 'registered'
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt']) && request.resource.data.status == 'cancelled'
+      && request.resource.data.cancelledAt == request.time && get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.startsAt > request.time));
+  }
+  match /attendance/{registrationId} {
+   function valid(d) {
+    let r = get(/databases/$(database)/documents/registrations/$(registrationId)).data;
+    return d.keys().hasOnly(['eventId','organizationId','studentId','status','recordedBy','recordedAt'])
+     && d.eventId == r.eventId && d.organizationId == r.organizationId && d.studentId == r.studentId && r.status == 'registered'
+     && d.status in ['present','absent'] && d.recordedBy == request.auth.uid && d.recordedAt == request.time;
+   }
+   allow read: if signedIn() && (admin() || resource.data.studentId == request.auth.uid || officer(resource.data.organizationId));
+   allow create, update: if signedIn() && manager(request.resource.data.organizationId) && valid(request.resource.data);
+  }
+ }
+}

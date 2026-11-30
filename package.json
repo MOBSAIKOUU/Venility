@@ -1,0 +1,32 @@
+{
+  "name": "venility",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "logs:collect": "node scripts/collect-logs.mjs",
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run --exclude tests/rules/**",
+    "test:rules": "node scripts/run-rule-tests.mjs"
+  },
+  "dependencies": {
+    "firebase": "^12.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.0.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
+    "@playwright/test": "^1.65.1",
+    "@testing-library/jest-dom": "^6.0.0",
+    "@testing-library/react": "^16.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "firebase-tools": "^14.0.0",
+    "jsdom": "^26.0.0",
+    "prettier": "^3.10.1",
+    "vite": "^7.0.0",
+    "vitest": "^3.0.0"
+  }
+}

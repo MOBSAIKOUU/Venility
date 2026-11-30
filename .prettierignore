@@ -1,0 +1,7 @@
+node_modules
+dist
+.npm-cache
+.screenshots
+.superpowers
+package-lock.json
+*.log

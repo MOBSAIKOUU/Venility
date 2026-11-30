@@ -1,0 +1,81 @@
+# Firestore database design
+
+Seven business collections plus one internal booking guard collection. IDs connect documents; Firestore does not provide SQL foreign keys. Services and Security Rules enforce the relevant links.
+
+## Business collections
+
+| Collection / ID | Fields |
+| --- | --- |
+| users / Authentication UID | fullName, email, role, organizationId, createdAt |
+| organizations / generated ID | name, acronym, category, description, adviserName, presidentName, status, used, createdBy, createdAt |
+| rooms / generated ID | name, building, capacity, roomType, equipment (array), status, used, createdAt |
+| events / generated ID | title, description, organizationId, roomId, startsAt, endsAt, expectedParticipants, status, everPublished, createdBy, reviewedBy, reviewNote, createdAt, updatedAt |
+| reservations / event ID | eventId, organizationId, roomId, startsAt, endsAt, status, requestedBy, reviewedBy, reviewNote, createdAt |
+| registrations / event ID + `_` + student UID | eventId, organizationId, studentId, studentName, status, registeredAt, cancelledAt |
+| attendance / registration ID | eventId, organizationId, studentId, status, recordedBy, recordedAt |
+
+`organizationId` in participation records enables secure organization-scoped queries without joining every student account. `studentName` is a snapshot for displaying participants; officers cannot read unrelated user profiles. Rules check the organization against the referenced event/registration. Production event IDs are generated Firebase IDs, so the `_` separator does not collide with them.
+
+### Example relationships
+
+```text
+users/officerUid.organizationId = "orgA"
+events/eventA.organizationId = "orgA"
+events/eventA.roomId = "roomA"
+reservations/eventA.eventId = "eventA"
+reservations/eventA.roomId = "roomA"
+registrations/eventA_studentUid.eventId = "eventA"
+registrations/eventA_studentUid.studentId = "studentUid"
+attendance/eventA_studentUid.studentId = "studentUid"
+```
+
+Use timestamps for schedules and audit fields, numbers for capacities, and actual null values for unassigned fields. For example, a start input `2030-06-01T09:00` in Manila is stored as `2030-06-01T01:00:00Z`. Server timestamps record creation and updates.
+
+## State transitions
+
+- Event: draft → pending → approved or rejected. Draft/rejected proposals can be submitted. Editable events return to draft on any form save. Approved events can complete after their end time. Nonterminal events can cancel.
+- Reservation: pending → approved/rejected; event edits reset it to pending; event cancellation cancels it. A rejected reservation requires the officer to edit/re-save the proposal before submitting again.
+- Registration: registered → cancelled → registered, before the approved event starts. The same ID is reused, so duplicates are prevented.
+- Attendance: present/absent; missing means not recorded. Only a manager of the event's organization can record attendance for an active registration.
+
+`everPublished` is false initially and becomes permanently true on first approval. A previously published event cannot be physically deleted even if edited back to draft. This preserves participant history. Only never-published drafts and their paired reservations can be deleted atomically.
+
+Rooms and organizations start with `used: false`. Event creation marks its room and organization used in the same transaction; assigning an officer also marks their organization used. Officer-created organizations start used because they immediately have an assigned officer. Rules prohibit changing true back to false. Admins may permanently delete unused records; used records are archived to preserve references. A record remains used even if all its past drafts are deleted. This deliberately conservative policy avoids orphaned history without adding reference counters.
+
+## Preventing overlapping reservations
+
+`roomSchedules/{roomId}` is internal infrastructure, not an additional user module:
+
+```text
+entries: [{ eventId, startsAt, endsAt }, ...]  // sorted by startsAt
+eventIds: [eventId, ...]                      // same order
+action: "add" or "remove"
+eventId: ID changed by this write
+index: position of inserted/removed entry
+```
+
+Approval reads the latest reservation, event, room, and schedule inside a Firestore transaction. It inserts a matching approved reservation interval. If another admin changed the schedule, Firestore retries with the new version. Overlaps are checked again; touching endpoints are allowed.
+
+Rules permit only one insertion or removal per schedule write. For an insertion they verify:
+
+1. Existing entries remain byte-for-byte identical and in the same order (`removeAll` comparison).
+2. The new interval exactly matches the post-transaction approved reservation for that room.
+3. It ends before the next booking starts and starts after the previous booking ends.
+4. IDs are unique and match the inserted position.
+
+A removal must preserve all other entries and is allowed only when the booking has expired or its reservation is no longer approved. Reservation cancellation/edit also requires its lock to be removed in the same atomic write.
+
+The bound is eight future bookings per room. This explicit small-project limit keeps document size and rules evaluation bounded. Expired locks are removed one per transaction before the next approval, preserving all business records. There is no silent truncation and no client-only approval protection.
+
+## Queries and permissions
+
+| Viewer | Query |
+| --- | --- |
+| Student | events where status == approved |
+| Student | registrations / attendance where studentId == own UID |
+| Officer | events / reservations / registrations / attendance where organizationId == assigned organization |
+| Admin | All records |
+
+Students can directly retrieve their registered event details even if its status later changes, but cannot list arbitrary drafts. Signed-in users can browse room and organization details. Officers/admins can view room schedules to inspect availability. Only admins can approve bookings or events. No custom composite indexes are currently required because these list queries each use a single filter and sort in the client.
+
+The eight-booking concurrency, direct-write forgery, role isolation, publication history, and full participation workflow are covered by emulator tests. Firebase Console administrators bypass client rules and should preserve these invariants when editing data manually.
