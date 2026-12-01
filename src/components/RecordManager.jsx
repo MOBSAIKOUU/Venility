@@ -105,7 +105,7 @@ export default function RecordManager({
         <span className="sr-only">Search {title}</span>
         <input
           type="search"
-          placeholder={`Search ${title.toLowerCase()}…`}
+          placeholder="Search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -176,14 +176,7 @@ export default function RecordManager({
               ))}
             </tbody>
           </table>
-          {!visible.length && (
-            <p className="empty">
-              No records found.{' '}
-              {canCreate
-                ? 'Add your first record to get started.'
-                : 'Records will appear here when available.'}
-            </p>
-          )}
+          {!visible.length && <p className="empty">No records found</p>}
         </div>
       )}
     </Section>

@@ -1,13 +1,15 @@
-const symbols = {
-  Overview: '◫',
-  Events: '◇',
-  'My registrations': '▤',
-  Organizations: '◎',
-  'Rooms & facilities': '▦',
-  Reservations: '▣',
-  'Participants & attendance': '☷',
-  'Users & permissions': '♙',
-  'My profile': '○',
+import Icon from './Icon';
+
+const sectionIcons = {
+  Overview: 'overview',
+  Events: 'calendar',
+  'My registrations': 'registrations',
+  Organizations: 'organization',
+  'Rooms & facilities': 'room',
+  Reservations: 'reservation',
+  'Participants & attendance': 'attendance',
+  'Users & permissions': 'users',
+  'My profile': 'profile',
 };
 
 export default function Navigation({ sections, selected, onSelect }) {
@@ -20,7 +22,7 @@ export default function Navigation({ sections, selected, onSelect }) {
           aria-current={selected === section ? 'page' : undefined}
           onClick={() => onSelect(section)}
         >
-          <span aria-hidden="true">{symbols[section] || '◇'}</span>
+          <Icon name={sectionIcons[section]} />
           {section}
         </button>
       ))}

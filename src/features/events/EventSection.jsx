@@ -147,11 +147,11 @@ export default function EventSection() {
   }
   return (
     <Section
-      title={student ? 'Discover campus events' : 'Events'}
+      title={student ? 'Campus events' : 'Events'}
       subtitle={
         student
-          ? 'Find something to be part of. All times are Philippine time.'
-          : 'Turn an idea into a campus experience. One event, one room.'
+          ? 'All times are Philippine time'
+          : 'One room per event · All times are Philippine time'
       }
       action={
         !student && (
@@ -206,7 +206,7 @@ export default function EventSection() {
           <span className="sr-only">Search events</span>
           <input
             type="search"
-            placeholder="Search campus events…"
+            placeholder="Search events"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -239,14 +239,11 @@ export default function EventSection() {
         />
       ) : (
         <div className="empty panel">
-          <span className="empty-symbol" aria-hidden="true">
-            ◇
-          </span>
-          <h3>A little quiet here.</h3>
+          <h3>No events found</h3>
           <p>
             {student
-              ? 'Approved events will appear here. Check back soon.'
-              : 'Create an event or adjust your filters to get started.'}
+              ? 'Try another search or check back later'
+              : 'Create an event or adjust your filters'}
           </p>
         </div>
       )}

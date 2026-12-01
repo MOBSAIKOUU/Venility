@@ -8,7 +8,7 @@ export default function RoomSection() {
   return (
     <RecordManager
       title="Rooms & facilities"
-      subtitle="Find the right space. Date-specific availability is shown with reservations."
+      subtitle="Check Reservations for availability by date"
       load={listRooms}
       dependencies={[]}
       create={createRoom}

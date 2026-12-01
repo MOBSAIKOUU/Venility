@@ -88,10 +88,7 @@ export default function UserManagementSection() {
     }
   }
   return (
-    <Section
-      title="Users & permissions"
-      subtitle="Assign roles and connect officers to their organization."
-    >
+    <Section title="Users & permissions" subtitle="Assign roles and organizations">
       <ErrorMessage>{error || users.error || organizations.error}</ErrorMessage>
       {message && (
         <p role="status" className="message success">
@@ -101,7 +98,7 @@ export default function UserManagementSection() {
       <label className="search">
         <span className="sr-only">Search users</span>
         <input
-          placeholder="Search name or email…"
+          placeholder="Search name or email"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />

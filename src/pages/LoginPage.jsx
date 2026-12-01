@@ -43,19 +43,8 @@ export default function LoginPage() {
           venility<span className="brand-period">.</span>
         </a>
         <div className="story-content">
-          <span className="eyebrow">YOUR CAMPUS, CONNECTED</span>
-          <h1>
-            Good things
-            <br />
-            happen
-            <br />
-            <em>together.</em>
-          </h1>
-          <p>
-            A space for your campus communities.
-            <br />
-            Plan events, find your place, and be part of it.
-          </p>
+          <h1>Campus events, in one place</h1>
+          <p>Plan events, book rooms, and track attendance</p>
           <div className="campus-illustration" aria-hidden="true">
             <div className="sun" />
             <div className="building building-left" />
@@ -72,12 +61,9 @@ export default function LoginPage() {
       </section>
       <section className="login-form-area">
         <div className="login-card">
-          <span className="eyebrow">WELCOME TO VENILITY</span>
-          <h2>{registering ? 'Make yourself at home.' : 'A little closer to campus.'}</h2>
+          <h2>{registering ? 'Create an account' : 'Sign in'}</h2>
           <p className="muted">
-            {registering
-              ? 'Create your student account to get started.'
-              : 'Sign in to your account and pick up where you left off.'}
+            {registering ? 'Register as a student' : 'Use your campus account'}
           </p>
           {!firebaseConfigured ? (
             <div className="message setup">
@@ -123,7 +109,7 @@ export default function LoginPage() {
                 {busy ? 'Please wait…' : registering ? 'Create student account' : 'Sign in'}
               </button>
               <p className="auth-switch">
-                {registering ? 'Already part of campus?' : 'New here?'}{' '}
+                {registering ? 'Have an account?' : 'New to Venility?'}{' '}
                 <button
                   type="button"
                   className="text-button"
@@ -138,16 +124,7 @@ export default function LoginPage() {
               </p>
             </form>
           )}
-          <div className="login-note">
-            <span aria-hidden="true">◈</span>
-            <p>
-              One campus. Many possibilities.
-              <br />
-              <small>Students, organization officers, and administrators.</small>
-            </p>
-          </div>
         </div>
-        <footer>Made for a more organized campus.</footer>
       </section>
     </main>
   );

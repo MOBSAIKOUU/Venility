@@ -44,10 +44,7 @@ export default function ReservationSection() {
   const eventFor = (id) => events.data.find((event) => event.id === id);
   const roomName = (id) => rooms.data.find((room) => room.id === id)?.name || id;
   return (
-    <Section
-      title="Room reservations"
-      subtitle="A place for every event. Approve the room before approving its event."
-    >
+    <Section title="Room reservations" subtitle="Approve the room before approving its event">
       <ErrorMessage>
         {error || records.error || events.error || rooms.error || schedules.error}
       </ErrorMessage>

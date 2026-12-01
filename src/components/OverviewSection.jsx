@@ -22,39 +22,33 @@ export default function OverviewSection({ onSelect }) {
   const upcoming = events
     .filter((event) => event.status === 'approved' && asDate(event.endsAt) > new Date())
     .sort((a, b) => asDate(a.startsAt) - asDate(b.startsAt));
+  const student = profile.role === 'student';
+  const registrationCount = registrations.filter((record) => record.status === 'registered').length;
+  const pendingRequests = reservations.filter(
+    (record) =>
+      record.status === 'pending' &&
+      events.find((event) => event.id === record.eventId)?.status === 'pending',
+  ).length;
   return (
     <section>
       <div className="welcome-heading">
-        <span className="eyebrow">A LITTLE MORE CONNECTED</span>
         <h1>
           Hello, {profile.fullName.split(' ')[0]}
           <span className="welcome-dot">.</span>
         </h1>
-        <p>Here’s what’s happening in your corner of campus.</p>
+        <p>Your campus at a glance</p>
       </div>
       <ErrorMessage>{records.error}</ErrorMessage>
       <div className="welcome-banner">
         <div>
-          <span className="eyebrow">MAKE ROOM FOR WHAT MATTERS</span>
-          <h2>
-            Your campus.
-            <br />
-            Your next experience.
-          </h2>
+          <h2>Campus events</h2>
           <p>
-            {profile.role === 'student'
-              ? 'Discover an event, meet your community, and be part of something.'
-              : 'Bring your community together, one well-planned event at a time.'}
+            {student ? 'Browse upcoming events and register' : 'Plan events and manage bookings'}
           </p>
-          <button onClick={() => onSelect('Events')}>
-            {profile.role === 'student' ? 'Explore events' : 'Manage events'}
-          </button>
         </div>
-        <div className="banner-art" aria-hidden="true">
-          <div className="arch arch-back" />
-          <div className="arch arch-front" />
-          <div className="art-circle" />
-        </div>
+        <button onClick={() => onSelect('Events')}>
+          {student ? 'Browse events' : 'Manage events'}
+        </button>
       </div>
       {records.loading ? (
         <LoadingMessage />
@@ -62,42 +56,22 @@ export default function OverviewSection({ onSelect }) {
         <>
           <div className="stats-grid">
             <div className="stat-card">
-              <span>Upcoming events</span>
+              <span>Upcoming</span>
               <strong>{upcoming.length}</strong>
-              <small>Approved campus experiences</small>
             </div>
             <div className="stat-card">
-              <span>
-                {profile.role === 'student' ? 'My registrations' : 'Registered participants'}
-              </span>
-              <strong>
-                {registrations.filter((record) => record.status === 'registered').length}
-              </strong>
-              <small>Active registrations</small>
+              <span>{student ? 'My registrations' : 'Registered participants'}</span>
+              <strong>{registrationCount}</strong>
             </div>
-            <div className="stat-card">
-              <span>{profile.role === 'student' ? 'Events to discover' : 'Pending requests'}</span>
-              <strong>
-                {profile.role === 'student'
-                  ? upcoming.length
-                  : reservations.filter(
-                      (record) =>
-                        record.status === 'pending' &&
-                        events.find((event) => event.id === record.eventId)?.status === 'pending',
-                    ).length}
-              </strong>
-              <small>
-                {profile.role === 'student'
-                  ? 'Find your next activity'
-                  : 'Room reservations awaiting review'}
-              </small>
-            </div>
+            {!student && (
+              <div className="stat-card">
+                <span>Pending requests</span>
+                <strong>{pendingRequests}</strong>
+              </div>
+            )}
           </div>
           <div className="section-heading upcoming-heading">
-            <div>
-              <h2>Coming up on campus</h2>
-              <p>A few things to look forward to.</p>
-            </div>
+            <h2>Upcoming events</h2>
             <button className="text-button" onClick={() => onSelect('Events')}>
               View events
             </button>
@@ -112,18 +86,14 @@ export default function OverviewSection({ onSelect }) {
                     day: 'numeric',
                   }).format(asDate(event.startsAt))}
                 </div>
-                <div>
+                <div className="upcoming-details">
                   <h3>{event.title}</h3>
                   <p>{formatDate(event.startsAt)}</p>
                 </div>
                 <StatusBadge status={event.status} />
               </div>
             ))}
-            {!upcoming.length && (
-              <p className="empty">
-                No upcoming events yet. Your next campus experience will appear here.
-              </p>
-            )}
+            {!upcoming.length && <p className="empty">No upcoming events</p>}
           </div>
         </>
       )}

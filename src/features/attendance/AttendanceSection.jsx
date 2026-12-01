@@ -36,10 +36,7 @@ export default function AttendanceSection() {
     }
   }
   return (
-    <Section
-      title="Participants & attendance"
-      subtitle="See who is joining and record attendance manually."
-    >
+    <Section title="Participants & attendance" subtitle="View participants and record attendance">
       <ErrorMessage>
         {error || registrations.error || events.error || attendance.error}
       </ErrorMessage>
@@ -63,7 +60,7 @@ export default function AttendanceSection() {
         <label className="search">
           <span className="sr-only">Search participants</span>
           <input
-            placeholder="Search participant name…"
+            placeholder="Search participants"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />

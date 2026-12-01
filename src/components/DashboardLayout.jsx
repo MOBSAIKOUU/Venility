@@ -38,11 +38,6 @@ export default function DashboardLayout({ sections, selected, onSelect, children
         <p className="workspace-label">{roleNames[profile.role]}</p>
         <Navigation sections={sections} selected={selected} onSelect={onSelect} />
         <div className="sidebar-bottom">
-          <p className="campus-note">
-            A little more connected.
-            <br />
-            <span>A little more organized.</span>
-          </p>
           <button className="secondary full-width" disabled={busy} onClick={logout}>
             {busy ? 'Signing out…' : 'Sign out'}
           </button>
@@ -65,7 +60,6 @@ export default function DashboardLayout({ sections, selected, onSelect, children
           <ErrorMessage>{error}</ErrorMessage>
           {children}
         </main>
-        <footer className="dashboard-footer">Venility · A place for your campus community.</footer>
       </div>
     </div>
   );

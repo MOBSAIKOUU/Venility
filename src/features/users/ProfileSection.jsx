@@ -36,7 +36,7 @@ export default function ProfileSection() {
     }
   }
   return (
-    <Section title="My profile" subtitle="Your campus account and personal information.">
+    <Section title="My profile" subtitle="Account and personal information">
       <form className="panel narrow" onSubmit={submit}>
         <ErrorMessage>{error}</ErrorMessage>
         {message && (

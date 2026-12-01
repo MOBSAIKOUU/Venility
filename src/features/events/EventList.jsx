@@ -9,7 +9,7 @@ export default function EventList({ events, rooms, organizations, renderActions 
       {events.map((event) => (
         <article key={event.id} className="event-card">
           <div className="event-card-top">
-            <span className="eyebrow">{name(organizations, event.organizationId)}</span>
+            <span className="event-organization">{name(organizations, event.organizationId)}</span>
             <StatusBadge status={event.status} />
           </div>
           <h3>{event.title}</h3>

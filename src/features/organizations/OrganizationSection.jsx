@@ -17,8 +17,8 @@ export default function OrganizationSection() {
       title="Organizations"
       subtitle={
         profile.role === 'officer'
-          ? 'A home for your campus community. Each officer manages one organization.'
-          : 'Manage campus organizations and their information.'
+          ? 'Each officer manages one organization'
+          : 'Manage campus organizations'
       }
       load={() => listOrganizations(profile)}
       dependencies={[profile.role, profile.organizationId]}

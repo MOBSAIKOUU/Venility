@@ -40,10 +40,7 @@ export default function RegistrationSection() {
     }
   }
   return (
-    <Section
-      title="My registrations"
-      subtitle="Your plans, your participation, your campus memories."
-    >
+    <Section title="My registrations" subtitle="View registrations and attendance">
       <ErrorMessage>{error || records.error || attendance.error}</ErrorMessage>
       {records.loading ? (
         <LoadingMessage />
