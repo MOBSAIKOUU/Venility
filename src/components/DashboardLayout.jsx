@@ -4,6 +4,7 @@ import { signOutUser } from '../auth/authService';
 import { readableError } from '../shared/errors';
 import Navigation from './Navigation';
 import ErrorMessage from './ErrorMessage';
+import Brand from './Brand';
 
 const roleNames = {
   student: 'Student workspace',
@@ -29,12 +30,7 @@ export default function DashboardLayout({ sections, selected, onSelect, children
         Skip to content
       </a>
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            v.
-          </span>
-          venility.
-        </div>
+        <Brand />
         <p className="workspace-label">{roleNames[profile.role]}</p>
         <Navigation sections={sections} selected={selected} onSelect={onSelect} />
         <div className="sidebar-bottom">

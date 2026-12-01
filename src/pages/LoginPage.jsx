@@ -7,6 +7,7 @@ import { readableError } from '../shared/errors';
 import ErrorMessage from '../components/ErrorMessage';
 import Field from '../components/Field';
 import LoadingMessage from '../components/LoadingMessage';
+import Brand from '../components/Brand';
 
 export default function LoginPage() {
   const { user, profile, loading } = useAuth();
@@ -36,11 +37,8 @@ export default function LoginPage() {
   return (
     <main className="login-page">
       <section className="login-story">
-        <a className="brand" href="/login">
-          <span className="brand-mark" aria-hidden="true">
-            v.
-          </span>
-          venility<span className="brand-period">.</span>
+        <a className="brand-link" href="/login">
+          <Brand />
         </a>
         <div className="story-content">
           <h1>Campus events, in one place</h1>
