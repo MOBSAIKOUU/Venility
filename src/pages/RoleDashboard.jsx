@@ -17,10 +17,10 @@ export default function RoleDashboard({ role }) {
       ? ['Overview', 'Events', 'My registrations', 'My profile']
       : [
           'Overview',
-          'Events',
-          'Organizations',
           'Rooms & facilities',
           'Reservations',
+          'Events',
+          'Organizations',
           'Participants & attendance',
           ...(role === 'admin' ? ['Users & permissions'] : []),
           'My profile',

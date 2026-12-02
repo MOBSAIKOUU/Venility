@@ -375,3 +375,39 @@ it('can cancel a booking even if room capacity was reduced after approval', asyn
   await updateDoc(doc(db, 'rooms/room'), { capacity: 5 });
   await assertSucceeds(changeEventStatus(dbFor('officer'), 'eventA', 'cancelled', 'officer', ''));
 });
+
+it('approves a third event inserted between two existing bookings', async () => {
+  const db = dbFor('admin');
+  await environment.withSecurityRulesDisabled(async (context) => {
+    for (const [id, start, end] of [['first', 1, 2], ['second', 5, 6], ['third', 3, 4]]) {
+      const data = event(id, time(start), time(end));
+      await setDoc(doc(context.firestore(), 'events', id), data);
+      await setDoc(doc(context.firestore(), 'reservations', id), reservation(id, data));
+    }
+  });
+  for (const id of ['first', 'second', 'third']) {
+    await approveBooking(db, id, 'admin', '');
+    await changeEventStatus(db, id, 'approved', 'admin', '');
+  }
+  expect((await getDoc(doc(db, 'roomSchedules/room'))).data().eventIds).toEqual(['first', 'third', 'second']);
+});
+
+it('approves a third reservation after two earlier bookings have expired', async () => {
+  const db = dbFor('admin');
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const entries = [];
+    for (const [id, hoursAgo] of [['expiredFirst', 4], ['expiredSecond', 2]]) {
+      const startsAt = Timestamp.fromMillis(Date.now() - hoursAgo * 3600000);
+      const endsAt = Timestamp.fromMillis(startsAt.toMillis() + 3600000);
+      const data = { ...event(id, startsAt, endsAt), status: 'completed', everPublished: true };
+      await setDoc(doc(context.firestore(), 'events', id), data);
+      await setDoc(doc(context.firestore(), 'reservations', id), { ...reservation(id, data), status: 'approved', reviewedBy: 'admin' });
+      entries.push({ eventId: id, startsAt, endsAt });
+    }
+    await setDoc(doc(context.firestore(), 'roomSchedules/room'), {
+      entries, eventIds: entries.map((entry) => entry.eventId), action: 'add', eventId: 'expiredSecond', index: 1,
+    });
+  });
+  await approveBooking(db, 'eventA', 'admin', '');
+  expect((await getDoc(doc(db, 'roomSchedules/room'))).data().eventIds).toEqual(['eventA']);
+});
