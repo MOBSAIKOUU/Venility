@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { validateEvent, validateRoom } from '../src/shared/validation.js';
-import { intervalsOverlap, updateSchedule } from '../src/features/reservations/bookingPolicy.js';
+import { eventDateError, validateEvent, validateRoom } from '../src/shared/validation.js';
+import {
+  bookingConflicts,
+  intervalsOverlap,
+  updateSchedule,
+} from '../src/features/reservations/bookingPolicy.js';
 import { fromManilaInput, toManilaInput } from '../src/shared/dateTime.js';
 
 describe('event and room validation', () => {
@@ -55,10 +59,43 @@ describe('booking policy', () => {
       updateSchedule(full, booking('new', '2030-02-01T01:00Z', '2030-02-01T02:00Z')),
     ).toThrow(/eight/i);
   });
+  it('returns every conflict across midnight, excluding the edited event and touching intervals', () => {
+    const entries = [
+      booking('a', '2030-01-01T12:00Z', '2030-01-01T14:00Z'),
+      booking('b', '2030-01-01T14:00Z', '2030-01-01T17:00Z'),
+      booking('c', '2030-01-02T02:00Z', '2030-01-02T04:00Z'),
+    ];
+    const proposed = {
+      eventId: 'b',
+      startsAt: fromManilaInput('2030-01-01T21:00'),
+      endsAt: fromManilaInput('2030-01-02T10:00'),
+    };
+    expect(bookingConflicts(entries, proposed).map((entry) => entry.eventId)).toEqual(['a']);
+    expect(
+      bookingConflicts(entries, { ...proposed, endsAt: fromManilaInput('2030-01-02T11:00') }).map(
+        (entry) => entry.eventId,
+      ),
+    ).toEqual(['a', 'c']);
+    expect(() => updateSchedule(entries, { ...proposed, endsAt: proposed.startsAt })).toThrow(
+      /end/i,
+    );
+  });
 });
 
 it('round-trips Manila date inputs independent of the host timezone', () => {
   const date = fromManilaInput('2030-01-01T09:30');
   expect(date.toISOString()).toBe('2030-01-01T01:30:00.000Z');
   expect(toManilaInput(date)).toBe('2030-01-01T09:30');
+});
+
+it.each([
+  ['2026-12-08T13:30', '2026-12-08T11:51', false],
+  ['2026-12-08T13:30', '2026-12-08T13:30', false],
+  ['2026-12-08T13:30', '2026-12-08T15:30', true],
+  ['2026-12-08T22:00', '2026-12-09T01:00', true],
+  ['', '2026-12-09T01:00', false],
+  ['2026-12-08T13:30', '', false],
+  ['2026-11-31T13:30', '2026-12-08T15:30', false],
+])('validates Manila event range %s to %s', (start, end, valid) => {
+  expect(!eventDateError(fromManilaInput(start), fromManilaInput(end))).toBe(valid);
 });
