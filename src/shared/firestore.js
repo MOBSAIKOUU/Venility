@@ -8,8 +8,8 @@ export function recordsFrom(snapshot) {
 export async function listRecords(name, ...filters) {
   return recordsFrom(await getDocs(query(collection(db, name), ...filters)));
 }
-export function scopeToOrganization(profile) {
-  return profile.role === 'officer'
-    ? [where('organizationId', '==', profile.organizationId || '__unassigned__')]
-    : [];
+export async function listManagedRecords(name, profile) {
+  if (profile.role === 'admin') return listRecords(name);
+  if (profile.role !== 'officer' || !profile.organizationId) return [];
+  return listRecords(name, where('organizationId', '==', profile.organizationId));
 }

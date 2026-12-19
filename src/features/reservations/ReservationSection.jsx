@@ -31,7 +31,13 @@ export default function ReservationSection() {
     setError('');
     setMessage('');
     try {
-      await reviewReservation(reservation.id, decision, note, profile);
+      await reviewReservation(
+        reservation.id,
+        decision,
+        note,
+        profile,
+        eventFor(reservation.eventId).updatedAt,
+      );
       records.reload();
       schedules.reload();
       setMessage(`Reservation ${decision}.`);
@@ -43,6 +49,7 @@ export default function ReservationSection() {
   }
   const eventFor = (id) => events.data.find((event) => event.id === id);
   const roomName = (id) => rooms.data.find((room) => room.id === id)?.name || id;
+  const visible = records.data.filter((record) => status === 'all' || record.status === status);
   return (
     <Section title="Room reservations" subtitle="Approve the room before approving its event">
       <ErrorMessage>
@@ -65,16 +72,20 @@ export default function ReservationSection() {
         </label>
         <button
           className="secondary"
+          disabled={busy}
           onClick={() => {
+            setError('');
+            setMessage('');
             records.reload();
             schedules.reload();
             events.reload();
+            rooms.reload();
           }}
         >
           Refresh
         </button>
       </div>
-      {records.loading ? (
+      {records.loading || events.loading ? (
         <LoadingMessage />
       ) : (
         <div className="table-wrap">
@@ -88,48 +99,49 @@ export default function ReservationSection() {
               </tr>
             </thead>
             <tbody>
-              {records.data
-                .filter((record) => status === 'all' || record.status === status)
-                .map((record) => (
-                  <tr key={record.id}>
-                    <td>
-                      <strong>{eventFor(record.eventId)?.title || record.eventId}</strong>
-                      <small>{roomName(record.roomId)}</small>
-                    </td>
-                    <td>
-                      {formatDate(record.startsAt)}
-                      <small>Until {formatDate(record.endsAt)}</small>
-                    </td>
-                    <td>
-                      <StatusBadge status={record.status} />
-                    </td>
-                    <td>
-                      {profile.role === 'admin' &&
-                      record.status === 'pending' &&
-                      eventFor(record.eventId)?.status === 'pending' ? (
-                        <div className="row-actions">
-                          <button disabled={busy} onClick={() => review(record, 'approved')}>
-                            Approve
-                          </button>
-                          <button
-                            className="secondary danger"
-                            disabled={busy}
-                            onClick={() => review(record, 'rejected')}
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : (
-                        record.reviewNote ||
-                        (eventFor(record.eventId)?.status === 'draft'
-                          ? 'Event is still a draft'
-                          : '—')
-                      )}
-                    </td>
-                  </tr>
-                ))}
+              {visible.map((record) => (
+                <tr key={record.id}>
+                  <td>
+                    <strong>{eventFor(record.eventId)?.title || record.eventId}</strong>
+                    <small>{roomName(record.roomId)}</small>
+                  </td>
+                  <td>
+                    {formatDate(record.startsAt)}
+                    <small>Until {formatDate(record.endsAt)}</small>
+                  </td>
+                  <td>
+                    <StatusBadge status={record.status} />
+                  </td>
+                  <td>
+                    {profile.role === 'admin' &&
+                    record.status === 'pending' &&
+                    eventFor(record.eventId)?.status === 'pending' ? (
+                      <div className="row-actions">
+                        <button disabled={busy} onClick={() => review(record, 'approved')}>
+                          Approve
+                        </button>
+                        <button
+                          className="secondary danger"
+                          disabled={busy}
+                          onClick={() => review(record, 'rejected')}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      record.reviewNote ||
+                      (eventFor(record.eventId)?.status === 'draft'
+                        ? 'Event is still a draft'
+                        : '—')
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
+          {!visible.length && records.data.length > 0 && (
+            <p className="empty">No reservations match this status.</p>
+          )}
           {!records.data.length && (
             <p className="empty">No reservations yet. Saving an event creates its room request.</p>
           )}

@@ -15,7 +15,21 @@ function requireRecord(snapshot, label) {
   return snapshot.data();
 }
 
-export async function approveBooking(database, eventId, adminId, note) {
+function requireEvent(snapshot, expectedUpdatedAt) {
+  const event = requireRecord(snapshot, 'Event');
+  if (expectedUpdatedAt && !event.updatedAt.isEqual(expectedUpdatedAt))
+    throw new Error('This event changed. Refresh the list and review the latest version.');
+  return event;
+}
+
+async function checkRoom(transaction, database, event) {
+  const room = requireRecord(await transaction.get(doc(database, 'rooms', event.roomId)), 'Room');
+  if (room.status !== 'available' || room.capacity < event.expectedParticipants)
+    throw new Error('The room is unavailable or its capacity is too small.');
+  return room;
+}
+
+export async function approveBooking(database, eventId, adminId, note = '', expectedUpdatedAt) {
   const booking = requireRecord(
     await getDoc(doc(database, 'reservations', eventId)),
     'Reservation',
@@ -25,15 +39,10 @@ export async function approveBooking(database, eventId, adminId, note) {
     const reservationRef = doc(database, 'reservations', eventId);
     const reservation = requireRecord(await transaction.get(reservationRef), 'Reservation');
     const eventRef = doc(database, 'events', eventId);
-    const event = requireRecord(await transaction.get(eventRef), 'Event');
+    const event = requireEvent(await transaction.get(eventRef), expectedUpdatedAt);
     if (reservation.status !== 'pending' || event.status !== 'pending')
       throw new Error('Only pending proposals can receive room approval.');
-    const room = requireRecord(
-      await transaction.get(doc(database, 'rooms', reservation.roomId)),
-      'Room',
-    );
-    if (room.status !== 'available' || room.capacity < event.expectedParticipants)
-      throw new Error('The room is unavailable or its capacity is too small.');
+    await checkRoom(transaction, database, event);
     if (asDate(reservation.startsAt) <= new Date())
       throw new Error('Reservations must start in the future.');
     const scheduleRef = doc(database, 'roomSchedules', reservation.roomId);
@@ -87,53 +96,35 @@ async function clearExpiredBookings(database, roomId) {
   }
 }
 
-export async function saveEventRecord(database, id, values, profile) {
+async function releaseBooking(transaction, database, booking) {
+  if (booking?.status !== 'approved') return;
+  const ref = doc(database, 'roomSchedules', booking.roomId);
+  const entries = (await transaction.get(ref)).data()?.entries || [];
+  const index = entries.findIndex((entry) => entry.eventId === booking.eventId);
+  if (index < 0) return;
+  const remaining = entries.filter((_, i) => i !== index);
+  transaction.set(ref, scheduleMutation(remaining, 'remove', booking.eventId, index));
+}
+
+export async function saveEventRecord(database, id, values, profile, expectedUpdatedAt) {
   validateEvent(values);
   const reference = id ? doc(database, 'events', id) : doc(collection(database, 'events'));
   await runTransaction(database, async (transaction) => {
-    const existingSnapshot = id ? await transaction.get(reference) : null;
-    const existing = existingSnapshot ? requireRecord(existingSnapshot, 'Event') : null;
+    const existing = id ? requireEvent(await transaction.get(reference), expectedUpdatedAt) : null;
     if (existing && ['cancelled', 'completed'].includes(existing.status))
       throw new Error('Cancelled and completed events cannot be edited.');
-    const room = requireRecord(
-      await transaction.get(doc(database, 'rooms', values.roomId)),
-      'Room',
-    );
+    const room = await checkRoom(transaction, database, values);
     const organization = requireRecord(
       await transaction.get(doc(database, 'organizations', values.organizationId)),
       'Organization',
     );
-    if (room.status !== 'available' || Number(values.expectedParticipants) > room.capacity)
-      throw new Error('Choose an available room with enough capacity.');
     if (organization.status !== 'active') throw new Error('Choose an active organization.');
     if (asDate(values.startsAt) <= new Date()) throw new Error('Choose a future event date.');
     const reservationRef = doc(database, 'reservations', reference.id);
     const previousReservation = id ? await transaction.get(reservationRef) : null;
     const oldBooking = previousReservation?.data();
-    let oldScheduleRef;
-    let oldSchedule;
-    if (oldBooking?.status === 'approved') {
-      oldScheduleRef = doc(database, 'roomSchedules', oldBooking.roomId);
-      oldSchedule = await transaction.get(oldScheduleRef);
-    }
     // Every edit returns the proposal to draft; no stale approval survives a change.
-    if (
-      oldScheduleRef &&
-      oldSchedule.data()?.entries.some((entry) => entry.eventId === reference.id)
-    ) {
-      const entries = (oldSchedule.data()?.entries || []).filter(
-        (entry) => entry.eventId !== reference.id,
-      );
-      transaction.set(
-        oldScheduleRef,
-        scheduleMutation(
-          entries,
-          'remove',
-          reference.id,
-          oldSchedule.data().entries.findIndex((entry) => entry.eventId === reference.id),
-        ),
-      );
-    }
+    await releaseBooking(transaction, database, oldBooking);
     const data = {
       title: values.title.trim(),
       description: values.description.trim(),
@@ -170,54 +161,69 @@ export async function saveEventRecord(database, id, values, profile) {
   return reference.id;
 }
 
-export async function changeEventStatus(database, eventId, status, actorId, note = '') {
+export async function deleteDraftRecord(database, eventId, expectedUpdatedAt) {
   return runTransaction(database, async (transaction) => {
     const eventRef = doc(database, 'events', eventId);
-    const event = requireRecord(await transaction.get(eventRef), 'Event');
+    const event = requireEvent(await transaction.get(eventRef), expectedUpdatedAt);
+    if (event.status !== 'draft' || event.everPublished)
+      throw new Error('Only unpublished drafts can be deleted.');
+    transaction.delete(eventRef);
+    transaction.delete(doc(database, 'reservations', eventId));
+  });
+}
+
+export async function changeEventStatus(
+  database,
+  eventId,
+  status,
+  actorId,
+  note = '',
+  expectedUpdatedAt,
+) {
+  return runTransaction(database, async (transaction) => {
+    const eventRef = doc(database, 'events', eventId);
+    const event = requireEvent(await transaction.get(eventRef), expectedUpdatedAt);
     const reservationRef = doc(database, 'reservations', eventId);
     const reservation = requireRecord(await transaction.get(reservationRef), 'Reservation');
-    const removingBooking = ['cancelled', 'rejected'].includes(status);
-    let scheduleRef;
-    let schedule;
-    if (removingBooking && reservation.status === 'approved') {
-      scheduleRef = doc(database, 'roomSchedules', reservation.roomId);
-      schedule = await transaction.get(scheduleRef);
+    if (status === 'approved' && reservation.status !== 'approved') {
+      if (reservation.status === 'rejected')
+        throw new Error('The room request was rejected. Edit and resubmit the event.');
+      throw new Error('Approve the room request before approving this event.');
     }
-    if (scheduleRef && schedule.data()?.entries.some((entry) => entry.eventId === eventId)) {
-      const entries = (schedule.data()?.entries || []).filter((entry) => entry.eventId !== eventId);
-      transaction.set(
-        scheduleRef,
-        scheduleMutation(
-          entries,
-          'remove',
-          eventId,
-          schedule.data().entries.findIndex((entry) => entry.eventId === eventId),
-        ),
-      );
+    if (status === 'pending' || status === 'approved') {
+      if (asDate(event.startsAt) <= new Date()) throw new Error('Choose a future event date.');
+      await checkRoom(transaction, database, event);
     }
-    if (removingBooking)
+    const review = { reviewedBy: actorId, reviewNote: note.trim() };
+    const reset = { reviewedBy: null, reviewNote: '' };
+    if (status === 'cancelled' || status === 'rejected') {
+      await releaseBooking(transaction, database, reservation);
       transaction.update(reservationRef, {
-        status: status === 'cancelled' ? 'cancelled' : 'rejected',
-        reviewNote: note.trim(),
+        status,
+        ...(status === 'rejected' ? review : {}),
       });
-    if (status === 'pending' && ['draft', 'rejected'].includes(event.status))
-      transaction.update(reservationRef, { status: 'pending', reviewedBy: null, reviewNote: '' });
+    }
+    if (status === 'pending') transaction.update(reservationRef, { status, ...reset });
     transaction.update(eventRef, {
       status,
       updatedAt: serverTimestamp(),
       ...(status === 'approved' ? { everPublished: true } : {}),
-      ...(status === 'approved' || status === 'rejected'
-        ? { reviewedBy: actorId, reviewNote: note.trim() }
-        : {}),
+      ...(status === 'pending' ? reset : {}),
+      ...(status === 'approved' || status === 'rejected' ? review : {}),
     });
   });
 }
 
-export async function rejectBooking(database, eventId, adminId, note) {
+export async function rejectBooking(database, eventId, adminId, note = '', expectedUpdatedAt) {
   return runTransaction(database, async (transaction) => {
     const reference = doc(database, 'reservations', eventId);
     const record = requireRecord(await transaction.get(reference), 'Reservation');
-    if (record.status !== 'pending') throw new Error('Only pending reservations can be rejected.');
+    const event = requireEvent(
+      await transaction.get(doc(database, 'events', eventId)),
+      expectedUpdatedAt,
+    );
+    if (record.status !== 'pending' || event.status !== 'pending')
+      throw new Error('Only pending proposals can receive a room decision.');
     transaction.update(reference, {
       status: 'rejected',
       reviewedBy: adminId,

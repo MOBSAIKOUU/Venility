@@ -1,11 +1,10 @@
 import { db } from '../../firebase/firebase';
-import { listRecords, scopeToOrganization } from '../../shared/firestore';
+import { listRecords, listManagedRecords } from '../../shared/firestore';
 import { approveBooking, rejectBooking } from '../events/eventTransactions';
 
-export const listReservations = (profile) =>
-  listRecords('reservations', ...scopeToOrganization(profile));
-export const reviewReservation = (id, decision, note, profile) =>
+export const listReservations = (profile) => listManagedRecords('reservations', profile);
+export const reviewReservation = (id, decision, note, profile, updatedAt) =>
   decision === 'approved'
-    ? approveBooking(db, id, profile.id, note)
-    : rejectBooking(db, id, profile.id, note);
+    ? approveBooking(db, id, profile.id, note, updatedAt)
+    : rejectBooking(db, id, profile.id, note, updatedAt);
 export const listSchedules = () => listRecords('roomSchedules');

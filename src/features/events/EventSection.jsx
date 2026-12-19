@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { doc, writeBatch } from 'firebase/firestore';
-import { db } from '../../firebase/firebase';
 import { useAuth } from '../../auth/AuthProvider';
 import useRecords from '../../shared/useRecords';
 import { readableError } from '../../shared/errors';
 import { asDate } from '../../shared/dateTime';
-import { listEvents, saveEvent, setEventStatus } from './eventService';
+import { deleteDraft, listEvents, saveEvent, setEventStatus } from './eventService';
 import { listRooms } from '../rooms/roomService';
 import { listOrganizations } from '../organizations/organizationService';
 import { listRegistrations, registerForEvent } from '../registrations/registrationService';
+import { listReservations, reviewReservation } from '../reservations/reservationService';
 import EventForm from './EventForm';
 import EventList from './EventList';
 import Section from '../../components/Section';
@@ -17,20 +16,31 @@ import ErrorMessage from '../../components/ErrorMessage';
 
 export default function EventSection() {
   const { profile } = useAuth();
+  const student = profile.role === 'student';
   const events = useRecords(() => listEvents(profile), [profile.role, profile.organizationId]);
   const rooms = useRecords(listRooms);
-  const organizations = useRecords(() => listOrganizations(profile), [profile.organizationId]);
-  const registrations = useRecords(
-    () => (profile.role === 'student' ? listRegistrations(profile) : []),
-    [profile.id],
+  const organizations = useRecords(
+    () => listOrganizations(profile),
+    [profile.role, profile.organizationId],
   );
+  const related = useRecords(
+    () => (student ? listRegistrations(profile) : listReservations(profile)),
+    [profile.id, profile.role, profile.organizationId],
+  );
+  const byEvent = new Map(related.data.map((record) => [record.eventId, record]));
   const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const student = profile.role === 'student';
+  function refresh() {
+    events.reload();
+    related.reload();
+    rooms.reload();
+    organizations.reload();
+  }
+
   async function act(action, success) {
     setBusy(true);
     setError('');
@@ -39,12 +49,20 @@ export default function EventSection() {
       await action();
       setMessage(success);
       events.reload();
-      registrations.reload();
+      related.reload();
     } catch (reason) {
       setError(readableError(reason));
     } finally {
       setBusy(false);
     }
+  }
+  function approveRoom(event) {
+    const note = window.prompt(`Approve the room for ${event.title}? Review note (optional):`, '');
+    if (note === null) return;
+    act(
+      () => reviewReservation(event.id, 'approved', note, profile, event.updatedAt),
+      'Room approved. Review the event before publishing it.',
+    );
   }
   function transition(event, next) {
     let note = '';
@@ -56,16 +74,14 @@ export default function EventSection() {
       !window.confirm(`Cancel ${event.title} and release its room?`)
     )
       return;
-    act(() => setEventStatus(event.id, next, profile, note), `Event marked ${next}.`);
+    act(
+      () => setEventStatus(event.id, next, profile, note, event.updatedAt),
+      `Event marked ${next}.`,
+    );
   }
   async function removeDraft(event) {
     if (!window.confirm(`Permanently delete draft “${event.title}”?`)) return;
-    await act(async () => {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'events', event.id));
-      batch.delete(doc(db, 'reservations', event.id));
-      await batch.commit();
-    }, 'Draft deleted.');
+    await act(() => deleteDraft(event), 'Draft deleted.');
   }
   const visible = events.data
     .filter(
@@ -75,16 +91,13 @@ export default function EventSection() {
     )
     .sort((a, b) => asDate(a.startsAt) - asDate(b.startsAt));
   function actions(event) {
+    const record = byEvent.get(event.id);
     if (student) {
-      const registered = registrations.data.some(
-        (record) => record.eventId === event.id && record.status === 'registered',
-      );
+      const registered = record?.status === 'registered';
       const closed = asDate(event.startsAt) <= new Date();
       return (
         <button
-          disabled={
-            busy || registrations.loading || Boolean(registrations.error) || registered || closed
-          }
+          disabled={busy || related.loading || Boolean(related.error) || registered || closed}
           onClick={() =>
             act(
               () => registerForEvent(event.id, profile),
@@ -97,31 +110,41 @@ export default function EventSection() {
       );
     }
     const terminal = ['cancelled', 'completed'].includes(event.status);
+    const started = asDate(event.startsAt) <= new Date();
+    const pending = event.status === 'pending';
+    const canApprove =
+      profile.role === 'admin' && pending && !started && !related.loading && !related.error;
     return (
       <>
+        {pending && <RoomReview reservation={record} started={started} />}
         {!terminal && (
           <button className="secondary" disabled={busy} onClick={() => setEditing(event)}>
             Edit
           </button>
         )}
-        {['draft', 'rejected'].includes(event.status) && (
+        {!started && ['draft', 'rejected'].includes(event.status) && (
           <button disabled={busy} onClick={() => transition(event, 'pending')}>
             Submit for approval
           </button>
         )}
-        {profile.role === 'admin' && event.status === 'pending' && (
-          <>
-            <button disabled={busy} onClick={() => transition(event, 'approved')}>
-              Approve event
-            </button>
-            <button
-              className="secondary danger"
-              disabled={busy}
-              onClick={() => transition(event, 'rejected')}
-            >
-              Reject
-            </button>
-          </>
+        {canApprove && record?.status === 'pending' && (
+          <button disabled={busy} onClick={() => approveRoom(event)}>
+            Approve room
+          </button>
+        )}
+        {canApprove && record?.status === 'approved' && (
+          <button disabled={busy} onClick={() => transition(event, 'approved')}>
+            Approve event
+          </button>
+        )}
+        {profile.role === 'admin' && pending && (
+          <button
+            className="secondary danger"
+            disabled={busy}
+            onClick={() => transition(event, 'rejected')}
+          >
+            Reject event
+          </button>
         )}
         {event.status === 'approved' && asDate(event.endsAt) <= new Date() && (
           <button disabled={busy} onClick={() => transition(event, 'completed')}>
@@ -154,7 +177,8 @@ export default function EventSection() {
           : 'One room per event · All times are Philippine time'
       }
       action={
-        !student && (
+        !student &&
+        !editing && (
           <button
             disabled={
               busy || !organizations.data.some((organization) => organization.status === 'active')
@@ -170,11 +194,16 @@ export default function EventSection() {
       }
     >
       <ErrorMessage>
-        {error || events.error || rooms.error || organizations.error || registrations.error}
+        {error || events.error || rooms.error || organizations.error || related.error}
       </ErrorMessage>
       {message && (
         <p className="message success" role="status">
           {message}
+        </p>
+      )}
+      {profile.role === 'officer' && !profile.organizationId && (
+        <p className="muted">
+          Create an organization in Organizations or ask an admin to assign you to one.
         </p>
       )}
       {editing && (
@@ -196,57 +225,96 @@ export default function EventSection() {
               act(async () => {
                 await saveEvent(editing.id, values, profile);
                 setEditing(null);
+                setStatus('all');
+                setSearch('');
               }, 'Draft saved. Submit it when ready.')
             }
           />
         </div>
       )}
-      <div className="toolbar">
-        <label className="search">
-          <span className="sr-only">Search events</span>
-          <input
-            type="search"
-            placeholder="Search events"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        {!student && (
-          <label className="filter">
-            <span className="sr-only">Filter by event status</span>
-            <select value={status} onChange={(event) => setStatus(event.target.value)}>
-              <option value="all">All statuses</option>
-              {['draft', 'pending', 'approved', 'rejected', 'cancelled', 'completed'].map(
-                (value) => (
-                  <option key={value}>{value}</option>
-                ),
-              )}
-            </select>
-          </label>
-        )}
-        <button className="secondary" disabled={busy} onClick={() => events.reload()}>
-          Refresh
-        </button>
-      </div>
-      {events.loading ? (
-        <LoadingMessage />
-      ) : visible.length ? (
-        <EventList
-          events={visible}
-          rooms={rooms.data}
-          organizations={organizations.data}
-          renderActions={actions}
-        />
-      ) : (
-        <div className="empty panel">
-          <h3>No events found</h3>
-          <p>
-            {student
-              ? 'Try another search or check back later'
-              : 'Create an event or adjust your filters'}
-          </p>
-        </div>
+      {!editing && (
+        <>
+          <div className="toolbar">
+            <label className="search">
+              <span className="sr-only">Search events</span>
+              <input
+                type="search"
+                placeholder="Search events"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            {!student && (
+              <label className="filter">
+                <span className="sr-only">Filter by event status</span>
+                <select value={status} onChange={(event) => setStatus(event.target.value)}>
+                  <option value="all">All statuses</option>
+                  {['draft', 'pending', 'approved', 'rejected', 'cancelled', 'completed'].map(
+                    (value) => (
+                      <option key={value}>{value}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+            )}
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => {
+                setError('');
+                setMessage('');
+                refresh();
+              }}
+            >
+              Refresh
+            </button>
+          </div>
+          {events.loading || related.loading ? (
+            <LoadingMessage />
+          ) : visible.length ? (
+            <EventList
+              events={visible}
+              rooms={rooms.data}
+              organizations={organizations.data}
+              renderActions={actions}
+            />
+          ) : (
+            <div className="empty panel">
+              <h3>No events found</h3>
+              <p>
+                {student
+                  ? 'Try another search or check back later'
+                  : 'Create an event or adjust your filters'}
+              </p>
+            </div>
+          )}
+        </>
       )}
     </Section>
+  );
+}
+
+function RoomReview({ reservation, started }) {
+  if (started)
+    return (
+      <p className="review-note">The start time has passed. Edit the schedule and resubmit.</p>
+    );
+  if (!reservation)
+    return <p className="review-note">Room request unavailable. Refresh to check again.</p>;
+  if (reservation.status === 'rejected') {
+    return (
+      <div className="review-note">
+        <strong>Room request rejected</strong>
+        {reservation.reviewNote && <div>{reservation.reviewNote}</div>}
+        <div>Edit the event, save a draft and resubmit for approval.</div>
+      </div>
+    );
+  }
+  return (
+    <p className="review-note">
+      {reservation.status === 'approved'
+        ? 'Room approved. Awaiting event approval.'
+        : 'Awaiting room approval.'}
+    </p>
   );
 }

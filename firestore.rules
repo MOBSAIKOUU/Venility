@@ -85,9 +85,12 @@ service cloud.firestore {
     return (d.status == 'draft' && old.status in ['draft','pending','approved','rejected'] && d.startsAt > request.time
       && matching(d) && bookingAfter(eventId).status == 'pending' && d.reviewedBy == null && d.reviewNote == '')
      || (onlyStatus && d.status == 'pending' && old.status in ['draft','rejected'] && d.startsAt > request.time && matching(d) && bookingAfter(eventId).status == 'pending'
+       && d.reviewedBy == null && d.reviewNote == ''
+       && getAfter(/databases/$(database)/documents/rooms/$(d.roomId)).data.status == 'available'
        && get(/databases/$(database)/documents/organizations/$(d.organizationId)).data.status == 'active')
      || (onlyStatus && admin() && old.status == 'pending' && d.status == 'approved' && d.startsAt > request.time && matching(d)
       && bookingAfter(eventId).status == 'approved' && d.reviewedBy == request.auth.uid
+      && getAfter(/databases/$(database)/documents/rooms/$(d.roomId)).data.status == 'available'
       && get(/databases/$(database)/documents/organizations/$(d.organizationId)).data.status == 'active')
      || (onlyStatus && admin() && old.status == 'pending' && d.status == 'rejected' && bookingAfter(eventId).status == 'rejected' && d.reviewedBy == request.auth.uid)
      || (onlyStatus && d.status == 'cancelled' && old.status in ['draft','pending','approved','rejected'] && bookingAfter(eventId).status == 'cancelled')
@@ -129,6 +132,17 @@ service cloud.firestore {
    function released() {
     return resource.data.status != 'approved' || resource.data.endsAt <= request.time || !(eventId in scheduleAfter(resource.data.roomId).eventIds);
    }
+   function resetForProposal(d) {
+    let status = eventAfter(eventId).status;
+    return d.status == 'pending' && d.reviewedBy == null && d.reviewNote == ''
+     && (status == 'draft' || (status == 'pending'
+      && get(/databases/$(database)/documents/events/$(eventId)).data.status in ['draft','rejected']));
+   }
+   function reject(d) {
+    let status = eventAfter(eventId).status;
+    return d.status == 'rejected' && admin() && d.reviewedBy == request.auth.uid
+     && (status == 'rejected' || (status == 'pending' && resource.data.status == 'pending'));
+   }
    allow read: if signedIn() && (admin() || officer(resource.data.organizationId));
    allow create: if manager(request.resource.data.organizationId) && valid(request.resource.data)
     && eventAfter(eventId).status == 'draft' && request.resource.data.status == 'pending'
@@ -136,9 +150,9 @@ service cloud.firestore {
    allow update: if manager(resource.data.organizationId) && valid(request.resource.data)
     && request.resource.data.organizationId == resource.data.organizationId && request.resource.data.requestedBy == resource.data.requestedBy
     && request.resource.data.createdAt == resource.data.createdAt && (approve(request.resource.data) || (released() && (
-     (request.resource.data.status == 'pending' && eventAfter(eventId).status in ['draft','pending'] && request.resource.data.reviewedBy == null)
+     resetForProposal(request.resource.data)
      || (request.resource.data.status == 'cancelled' && eventAfter(eventId).status == 'cancelled')
-     || (request.resource.data.status == 'rejected' && admin() && (eventAfter(eventId).status == 'rejected' || resource.data.status == 'pending')))));
+     || reject(request.resource.data))));
    allow delete: if manager(resource.data.organizationId) && resource.data.status != 'approved'
     && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'draft' && !existsAfter(/databases/$(database)/documents/events/$(eventId));
   }

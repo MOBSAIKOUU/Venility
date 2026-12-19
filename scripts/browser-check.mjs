@@ -70,6 +70,8 @@ try {
   await page.goto(`${baseURL}/login`);
   await page.screenshot({ path: '.screenshots/login-desktop.png', fullPage: true });
   await login('officer');
+  await page.getByText('No upcoming events', { exact: true }).waitFor();
+  if (await page.getByRole('alert').count()) throw new Error('Unassigned officer overview failed.');
   await section('Organizations');
   await page.getByRole('button', { name: 'Add organization' }).click();
   await page.getByLabel('Organization name', { exact: true }).fill('Campus Computing Society');
@@ -108,9 +110,25 @@ try {
   await logout();
   await login('admin');
   await section('Reservations');
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
-  await page.getByText('Reservation approved.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await page.getByText('Reservation rejected.', { exact: true }).waitFor();
+  await logout();
+  await login('officer');
   await section('Events');
+  await page.getByText('Room request rejected', { exact: true }).waitFor();
+  await page.getByText('Verified in local demo', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('Start (Philippine time)', { exact: true }).fill('2030-06-01T10:00');
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await page.getByRole('button', { name: 'Submit for approval' }).click();
+  await page.getByText('Event marked pending.', { exact: true }).waitFor();
+  await logout();
+  await login('admin');
+  await section('Events');
+  await page.getByRole('button', { name: 'Approve room', exact: true }).waitFor();
+  if (await page.getByRole('button', { name: 'Approve event', exact: true }).count())
+    throw new Error('Event approval offered before room approval.');
+  await page.getByRole('button', { name: 'Approve room', exact: true }).click();
   await page.getByRole('button', { name: 'Approve event', exact: true }).click();
   await page.getByText('Event marked approved.', { exact: true }).waitFor();
   await section('Overview');

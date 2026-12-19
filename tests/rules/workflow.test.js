@@ -23,6 +23,8 @@ import {
 import {
   approveBooking,
   changeEventStatus,
+  deleteDraftRecord,
+  rejectBooking,
   saveEventRecord,
 } from '../../src/features/events/eventTransactions.js';
 
@@ -185,12 +187,107 @@ it('permits adjacent bookings and rejects forged approvals or missing guards', a
 });
 it('requires reservation approval before event approval and atomically cancels the booking', async () => {
   const db = dbFor('admin');
-  await assertFails(changeEventStatus(db, 'eventA', 'approved', 'admin', ''));
+  await expect(changeEventStatus(db, 'eventA', 'approved', 'admin')).rejects.toThrow(/room/i);
+  await assertFails(
+    updateDoc(doc(db, 'events/eventA'), {
+      status: 'approved',
+      reviewedBy: 'admin',
+      everPublished: true,
+      updatedAt: serverTimestamp(),
+    }),
+  );
   await approveBooking(db, 'eventA', 'admin', '');
   await assertSucceeds(changeEventStatus(db, 'eventA', 'approved', 'admin', ''));
   await assertSucceeds(changeEventStatus(dbFor('officer'), 'eventA', 'cancelled', 'officer', ''));
   expect((await getDoc(doc(db, 'reservations/eventA'))).data().status).toBe('cancelled');
   expect((await getDoc(doc(db, 'roomSchedules/room'))).data().entries).toHaveLength(0);
+});
+it('clears the previous decision on resubmission and releases a rejected booking', async () => {
+  const db = dbFor('admin');
+  await approveBooking(db, 'eventA', 'admin', '');
+  await changeEventStatus(db, 'eventA', 'rejected', 'admin', 'Change dates');
+  expect((await getDoc(doc(db, 'roomSchedules/room'))).data().eventIds).toEqual([]);
+  await changeEventStatus(dbFor('officer'), 'eventA', 'pending', 'officer');
+  for (const path of ['events/eventA', 'reservations/eventA']) {
+    expect((await getDoc(doc(db, path))).data()).toMatchObject({
+      status: 'pending',
+      reviewedBy: null,
+      reviewNote: '',
+    });
+  }
+});
+
+it('requires a submitted proposal for room review and a new draft after room rejection', async () => {
+  const db = dbFor('admin');
+  const officer = dbFor('officer');
+  const values = event('Revised');
+  await rejectBooking(db, 'eventA', 'admin', 'Choose a different room');
+  await assertFails(
+    updateDoc(doc(officer, 'reservations/eventA'), {
+      status: 'pending',
+      reviewedBy: null,
+      reviewNote: '',
+    }),
+  );
+  await expect(changeEventStatus(db, 'eventA', 'approved', 'admin')).rejects.toThrow(/rejected/i);
+  await saveEventRecord(officer, 'eventA', values, { id: 'officer' });
+  await expect(rejectBooking(db, 'eventA', 'admin', '')).rejects.toThrow(/pending/i);
+  await assertFails(
+    updateDoc(doc(db, 'reservations/eventA'), { status: 'rejected', reviewedBy: 'admin' }),
+  );
+  await changeEventStatus(officer, 'eventA', 'pending', 'officer');
+  await approveBooking(db, 'eventA', 'admin', '');
+});
+
+it('preserves another manager’s changes when an older form is saved', async () => {
+  const officer = dbFor('officer');
+  const ref = doc(officer, 'events/eventA');
+  const original = (await getDoc(ref)).data();
+  const manager = { id: 'officer' };
+  await saveEventRecord(officer, 'eventA', event('Latest'), manager, original.updatedAt);
+  await expect(
+    saveEventRecord(officer, 'eventA', original, manager, original.updatedAt),
+  ).rejects.toThrow(/changed/i);
+  expect((await getDoc(ref)).data().title).toBe('Latest');
+  await expect(deleteDraftRecord(officer, 'eventA', original.updatedAt)).rejects.toThrow(
+    /changed/i,
+  );
+  await deleteDraftRecord(officer, 'eventA', (await getDoc(ref)).data().updatedAt);
+  const admin = dbFor('admin');
+  expect((await getDoc(doc(admin, 'events/eventA'))).exists()).toBe(false);
+  expect((await getDoc(doc(admin, 'reservations/eventA'))).exists()).toBe(false);
+});
+
+it('does not approve a resubmitted proposal using a previous review screen', async () => {
+  const officer = dbFor('officer');
+  const admin = dbFor('admin');
+  const original = (await getDoc(doc(admin, 'events/eventA'))).data();
+  await saveEventRecord(officer, 'eventA', event('Revised'), { id: 'officer' }, original.updatedAt);
+  await changeEventStatus(officer, 'eventA', 'pending', 'officer');
+  await expect(approveBooking(admin, 'eventA', 'admin', '', original.updatedAt)).rejects.toThrow(
+    /changed/i,
+  );
+  await approveBooking(admin, 'eventA', 'admin');
+  await expect(
+    changeEventStatus(admin, 'eventA', 'approved', 'admin', '', original.updatedAt),
+  ).rejects.toThrow(/changed/i);
+});
+
+it('checks room availability again when publishing a proposal', async () => {
+  const db = dbFor('admin');
+  await approveBooking(db, 'eventA', 'admin', '');
+  await updateDoc(doc(db, 'rooms/room'), { status: 'unavailable' });
+  await expect(changeEventStatus(db, 'eventA', 'approved', 'admin')).rejects.toThrow(
+    /unavailable/i,
+  );
+  await assertFails(
+    updateDoc(doc(db, 'events/eventA'), {
+      status: 'approved',
+      reviewedBy: 'admin',
+      everPublished: true,
+      updatedAt: serverTimestamp(),
+    }),
+  );
 });
 it('resets approved schedules and releases their locks on edit', async () => {
   const db = dbFor('admin');
@@ -335,7 +432,14 @@ it('blocks proposals and approvals for an inactive organization', async () => {
   const db = dbFor('admin');
   await updateDoc(doc(db, 'organizations/org'), { status: 'inactive' });
   await assertFails(approveBooking(db, 'eventA', 'admin', ''));
-  await assertFails(changeEventStatus(db, 'eventA', 'approved', 'admin', ''));
+  await assertFails(
+    updateDoc(doc(db, 'events/eventA'), {
+      status: 'approved',
+      reviewedBy: 'admin',
+      everPublished: true,
+      updatedAt: serverTimestamp(),
+    }),
+  );
 });
 
 it('only allows a profile email to match the authenticated email', async () => {

@@ -38,6 +38,10 @@ Use timestamps for schedules and audit fields, numbers for capacities, and actua
 - Registration: registered → cancelled → registered, before the approved event starts. The same ID is reused, so duplicates are prevented.
 - Attendance: present/absent; missing means not recorded. Only a manager of the event's organization can record attendance for an active registration.
 
+Admins can approve the room from Reservations or from the event card. Publishing the event requires a separate decision and rechecks room availability and capacity. When only the room is rejected, the pending event shows the room review note and the steps to revise it. Resubmitting a rejected event clears both previous decisions.
+
+The app compares the displayed event’s `updatedAt` with the current document inside each edit, delete, status change and room review transaction. If another manager has changed the proposal, refresh and review the latest version before retrying.
+
 `everPublished` is false initially and becomes permanently true on first approval. A previously published event cannot be physically deleted even if edited back to draft. This preserves participant history. Only never-published drafts and their paired reservations can be deleted atomically.
 
 Rooms and organizations start with `used: false`. Event creation marks its room and organization used in the same transaction; assigning an officer also marks their organization used. Officer-created organizations start used because they immediately have an assigned officer. Rules prohibit changing true back to false. Admins may permanently delete unused records; used records are archived to preserve references. A record remains used even if all its past drafts are deleted. This deliberately conservative policy avoids orphaned history without adding reference counters.

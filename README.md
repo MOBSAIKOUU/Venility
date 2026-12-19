@@ -55,11 +55,12 @@ Components call feature services. Services contain Firebase operations. `eventTr
 npm.cmd test
 npm.cmd run build
 npm.cmd run test:rules
+npm.cmd run test:browser
 ```
 
 Rule tests require Java 21+ and download the Firestore emulator on first use. They use only `demo-venility`, never your live project. If port 8080 is already occupied by a Firestore emulator, stop that emulator first or run `npm.cmd exec vitest run tests/rules` against the existing **demo** emulator. Do not run independent rule tests and browser checks concurrently; both load rules and test data.
 
-For a full local browser workflow, see [Firebase setup](docs/firebase-setup.md#local-emulators). `scripts/browser-check.mjs` uses installed Microsoft Edge, seeds only emulator users, and saves ignored screenshots in `.screenshots/`.
+`npm.cmd run test:browser` starts local Auth and Firestore emulators and Vite, then runs the officer, admin and student workflow in installed Microsoft Edge. It uses demo settings without editing `.env.local` and saves ignored screenshots in `.screenshots/`. For manual testing with running emulators, see [Firebase setup](docs/firebase-setup.md#local-emulators).
 
 ## Project documentation
 
