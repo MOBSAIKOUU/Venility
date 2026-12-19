@@ -1,6 +1,6 @@
 import { doc, runTransaction, serverTimestamp, where } from 'firebase/firestore';
 import { db } from '../../firebase/firebase';
-import { listRecords, listManagedRecords } from '../../shared/firestore';
+import { listManagedRecords, listRecords } from '../../shared/firestore';
 
 export const participationId = (eventId, studentId) => `${eventId}_${studentId}`;
 export const listRegistrations = (profile) =>

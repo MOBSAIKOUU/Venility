@@ -9,7 +9,7 @@ Use your own configured Firebase project for final screenshots. The local automa
 - [ ] Admin: add a room with building, capacity, equipment, and available status.
 - [ ] Officer: create an event with that organization and room; save the draft.
 - [ ] Officer: submit for approval; show pending event and reservation.
-- [ ] Admin: approve the reservation; then approve the event.
+- [ ] As an admin, approve the event from Events or Reservations and show the confirmed room slot.
 - [ ] Student: log in and find the approved event; register once.
 - [ ] Officer: view the student in Participants & attendance and mark present.
 - [ ] Student: show the registration and recorded attendance.
@@ -29,7 +29,7 @@ Use your own configured Firebase project for final screenshots. The local automa
 - [ ] Student cannot open the admin dashboard.
 - [ ] Officer sees only their organization's management records.
 - [ ] New public registration cannot choose an admin/officer role.
-- [ ] Event cannot be approved before its room reservation.
+- [ ] Event approval and room confirmation succeed or fail together.
 - [ ] A second overlapping reservation is rejected; a back-to-back booking succeeds.
 - [ ] Show `firestore.rules` and emulator test results for direct-write restrictions.
 - [ ] Show approved-event filtering, organization-scoped queries, and student-owned records.
